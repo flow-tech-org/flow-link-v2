@@ -154,6 +154,17 @@ export function ProjectForm({
           />
         </div>
         <div>
+          <Label htmlFor="managementNumber">管理番号</Label>
+          <Input
+            id="managementNumber"
+            name="managementNumber"
+            maxLength={100}
+            defaultValue={project?.managementNumber ?? ""}
+            placeholder="例: A-0123"
+          />
+          <FieldHint>自社で案件を見分けるための番号です。エンジニアには表示されません。</FieldHint>
+        </div>
+        <div>
           <Label htmlFor="summary">概要（リード文）</Label>
           <Textarea
             id="summary"

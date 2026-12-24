@@ -44,6 +44,7 @@ describe("MCP OAuth helpers", () => {
         "public_project:read",
         "company_project:read",
         "company_project:write",
+        "company_project:publish",
       ]);
       assert.deepEqual(authMetadata.code_challenge_methods_supported, ["S256"]);
 
@@ -56,6 +57,7 @@ describe("MCP OAuth helpers", () => {
         "public_project:read",
         "company_project:read",
         "company_project:write",
+        "company_project:publish",
         "engineer_search:read",
       ]);
 
@@ -100,6 +102,7 @@ describe("MCP OAuth helpers", () => {
         "public_project:read",
         "company_project:read",
         "company_project:write",
+        "company_project:publish",
         "engineer_search:read",
       ]);
     } finally {

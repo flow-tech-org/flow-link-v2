@@ -98,7 +98,7 @@ export default async function HomePage() {
             </h2>
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-600">
               ClaudeやChatGPTなどのMCP対応クライアントから、利用者に応じた認証付きツールを利用できます。
-              企業は案件検索・エンジニア検索・案件下書き管理、エンジニアは案件検索・プロフィール管理に対応しています。
+              企業は案件検索・エンジニア検索・案件の作成・公開・募集終了、エンジニアは案件検索・プロフィール管理に対応しています。
             </p>
           </div>
           <Link

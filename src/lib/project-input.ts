@@ -1,4 +1,4 @@
-import { RemoteType, type Prisma } from "@prisma/client";
+import { Prisma, RemoteType } from "@prisma/client";
 import { z } from "zod";
 import { PREFECTURES, WEEKLY_DAYS_OPTIONS } from "@/lib/constants";
 
@@ -7,6 +7,7 @@ export const emptyToUndefined = (value: FormDataEntryValue | null) =>
 
 export const projectInputSchema = z
   .object({
+    managementNumber: z.string().trim().min(1).max(100).optional(),
     title: z.string().trim().min(1, "Project title is required.").max(200),
     summary: z.string().trim().max(2000).optional(),
     jobCategory: z.string().trim().min(1, "Job category is required."),
@@ -52,6 +53,7 @@ export type ProjectFormInput = z.infer<typeof projectFormSchema>;
 
 export function parseProjectForm(formData: FormData) {
   return projectFormSchema.safeParse({
+    managementNumber: emptyToUndefined(String(formData.get("managementNumber") ?? "").trim()),
     title: formData.get("title"),
     summary: emptyToUndefined(formData.get("summary")),
     jobCategory: formData.get("jobCategory"),
@@ -74,6 +76,15 @@ export function parseProjectForm(formData: FormData) {
     customSkills: emptyToUndefined(formData.get("customSkills")),
     publish: formData.get("publish") ?? "open",
   });
+}
+
+/** 管理番号の一意制約 (companyId, managementNumber) に当たったエラーか */
+export function isDuplicateManagementNumberError(error: unknown) {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002" &&
+    JSON.stringify(error.meta ?? {}).includes("managementNumber")
+  );
 }
 
 export function parseCustomSkillNames(value: string | undefined) {

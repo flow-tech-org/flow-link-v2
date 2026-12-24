@@ -10,6 +10,7 @@ export const OAUTH_SCOPES = [
   "public_project:read",
   "company_project:read",
   "company_project:write",
+  "company_project:publish",
 ] as const;
 export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 
@@ -23,6 +24,7 @@ const PROTECTED_RESOURCE_SCOPES = {
     "public_project:read",
     "company_project:read",
     "company_project:write",
+    "company_project:publish",
     "engineer_search:read",
   ],
   engineer: ["public_project:read", "engineer_profile:read", "engineer_profile:write"],

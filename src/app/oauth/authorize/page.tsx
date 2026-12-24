@@ -120,11 +120,6 @@ export default async function OAuthAuthorizePage({
                 ))}
               </div>
 
-              {subjectKind === "company" && visibleScopes.some((scope) => scope.startsWith("company_project:")) ? (
-                <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                  MCPから案件を公開することはできません。公開はFlowLinkの画面から行ってください。
-                </p>
-              ) : null}
             </div>
 
             {Object.entries(params).map(([key, value]) =>
@@ -172,6 +167,7 @@ const SCOPE_LABELS = {
   "public_project:read": "公開案件の検索・表示",
   "company_project:read": "自社案件の表示",
   "company_project:write": "案件下書きの作成・更新",
+  "company_project:publish": "案件の公開・募集終了と公開後の編集",
 } satisfies Record<OAuthScope, string>;
 
 const SCOPE_DESCRIPTIONS = {
@@ -182,7 +178,8 @@ const SCOPE_DESCRIPTIONS = {
   "engineer_search:read": "公開中のエンジニアプロフィールを検索・閲覧します。",
   "public_project:read": "公開中の案件を検索・閲覧します。",
   "company_project:read": "自社が登録した案件を表示します。",
-  "company_project:write": "自社案件の下書きを作成・更新します。公開はWeb画面からのみ行えます。",
+  "company_project:write": "自社案件の下書きを作成・更新します。",
+  "company_project:publish": "自社案件を公開・募集終了・再開し、公開後の内容を編集します。公開した案件は誰でも閲覧できます。",
 } satisfies Record<OAuthScope, string>;
 
 async function validateAuthorizeParams(params: AuthorizeParams) {

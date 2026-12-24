@@ -53,6 +53,9 @@ export default async function CompanyProjectsPage() {
                 <span className="text-xs text-slate-400">
                   {p.publishedAt ? `${formatRelative(p.publishedAt)}に公開` : `${formatRelative(p.createdAt)}に作成`}
                 </span>
+                {p.managementNumber ? (
+                  <span className="min-w-0 text-xs break-all text-slate-400">管理番号 {p.managementNumber}</span>
+                ) : null}
                 <span className="ml-auto text-sm text-slate-600">
                   応募 <span className="font-black text-slate-900">{p._count.applications}</span> 件
                 </span>

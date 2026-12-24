@@ -21,7 +21,7 @@ import {
   type McpEndpoint,
   type OAuthScope,
 } from "@/lib/mcp-oauth";
-import { projectInputSchema, resolveProjectSkillIds } from "@/lib/project-input";
+import { isDuplicateManagementNumberError, projectInputSchema, resolveProjectSkillIds } from "@/lib/project-input";
 import {
   companyProfileInputSchema,
   engineerProfileInputSchema,
@@ -31,13 +31,16 @@ import { prisma } from "@/lib/prisma";
 import { uniqueSkillNames } from "@/lib/skill-tags";
 
 const DEFAULT_CONTRACT_TYPE = "業務委託";
+const DUPLICATE_MANAGEMENT_NUMBER_MESSAGE =
+  "managementNumber is already used by another project of this company. Find it with list_my_projects.";
 const PROTECTED_TOOL_SCOPES = {
   search_projects: "public_project:read",
   get_project: "public_project:read",
   list_project_filter_options: "public_project:read",
   list_my_projects: "company_project:read",
   create_project_draft: "company_project:write",
-  update_project_draft: "company_project:write",
+  update_project: "company_project:write",
+  set_project_status: "company_project:publish",
   get_my_company_profile: "company_profile:read",
   register_my_company_profile: "company_profile:write",
   update_my_company_profile: "company_profile:write",
@@ -58,7 +61,8 @@ const TOOL_ENDPOINTS: Record<string, readonly McpEndpoint[]> = {
   list_engineer_filter_options: ["company"],
   list_my_projects: ["company"],
   create_project_draft: ["company"],
-  update_project_draft: ["company"],
+  update_project: ["company"],
+  set_project_status: ["company"],
   get_my_company_profile: ["company"],
   register_my_company_profile: ["company"],
   update_my_company_profile: ["company"],
@@ -71,7 +75,7 @@ const MCP_ENDPOINT_CONFIG = {
   company: {
     name: "flow-link-company",
     instructions:
-      "Use this server for authenticated FlowLink company workflows: project search, engineer search, company profile management, and company draft project management. MCP can create and edit drafts, but it cannot publish projects.",
+      "Use this server for authenticated FlowLink company workflows: project search, engineer search, company profile management, and company project management. create_project_draft creates a draft, update_project edits a project without changing its status, and set_project_status publishes, closes, or reopens it. A published project is visible to anyone, so publish only when the user asked for it.",
   },
   engineer: {
     name: "flow-link-engineer",
@@ -119,6 +123,13 @@ const remoteTypeValues = [
 ] as const;
 
 const mcpProjectInputSchema = {
+  managementNumber: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .describe("The company's own number for this project, unique within the company. Never shown to engineers.")
+    .optional(),
   title: z.string().trim().min(1).max(200).describe("Project title shown to engineers."),
   summary: z.string().trim().max(2000).describe("Short project summary for listings.").optional(),
   jobCategory: z.string().trim().min(1).describe("Main job category or role, such as backend engineer or project manager."),
@@ -143,9 +154,22 @@ const mcpProjectInputSchema = {
   skillNames: z.array(z.string().trim().min(1).max(50)).max(20).describe("Skill names to resolve and attach when IDs are not known.").optional(),
 };
 
+const REQUIRED_PROJECT_KEYS = ["title", "jobCategory", "weeklyDaysMin", "weeklyDaysMax", "remoteType", "description"];
+const PROJECT_LIST_KEYS = ["features", "skillIds", "skillNames"];
+
+// 更新では省略した項目はそのまま、任意の項目は null で空に戻せる
 const mcpProjectUpdateInputSchema = Object.fromEntries(
-  Object.entries(mcpProjectInputSchema).map(([key, schema]) => [key, schema.optional()]),
-) as { [K in keyof typeof mcpProjectInputSchema]: z.ZodOptional<(typeof mcpProjectInputSchema)[K]> };
+  Object.entries(mcpProjectInputSchema).map(([key, schema]) => [
+    key,
+    REQUIRED_PROJECT_KEYS.includes(key) || PROJECT_LIST_KEYS.includes(key)
+      ? schema.optional()
+      : schema.nullable().optional(),
+  ]),
+) as unknown as {
+  [K in keyof typeof mcpProjectInputSchema]: K extends "features" | "skillIds" | "skillNames"
+    ? z.ZodOptional<(typeof mcpProjectInputSchema)[K]>
+    : z.ZodOptional<z.ZodNullable<(typeof mcpProjectInputSchema)[K]>>;
+};
 
 const mcpCompanyProfileInputSchema = {
   name: z.string().trim().min(1).max(100).describe("Company display name."),
@@ -404,6 +428,7 @@ async function getProjects({
 
 function myProjectOutput(project: {
   id: string;
+  managementNumber: string | null;
   title: string;
   status: ProjectStatus;
   updatedAt: Date;
@@ -417,6 +442,7 @@ function myProjectOutput(project: {
 }) {
   return {
     projectId: project.id,
+    managementNumber: project.managementNumber,
     title: project.title,
     status: project.status,
     updatedAt: project.updatedAt.toISOString(),
@@ -432,12 +458,15 @@ function myProjectOutput(project: {
   };
 }
 
-function draftMutationOutput(projectId: string) {
+function projectMutationOutput(projectId: string, status: ProjectStatus) {
   return {
     projectId,
-    status: "DRAFT",
+    status,
     editUrl: projectEditUrl(projectId),
-    nextStep: "Review the draft in FlowLink and publish it from the web UI when ready.",
+    publicUrl: status === "OPEN" ? projectUrl(projectId) : null,
+    ...(status === "DRAFT"
+      ? { nextStep: "Review the draft in FlowLink, then publish it there or with set_project_status." }
+      : {}),
   };
 }
 
@@ -624,6 +653,7 @@ async function getEngineers({
 }
 
 function projectInputFromExisting(project: {
+  managementNumber: string | null;
   title: string;
   summary: string | null;
   jobCategory: string;
@@ -645,6 +675,7 @@ function projectInputFromExisting(project: {
   devEnvironment: string | null;
 }) {
   return {
+    managementNumber: project.managementNumber ?? undefined,
     title: project.title,
     summary: project.summary ?? undefined,
     jobCategory: project.jobCategory,
@@ -989,8 +1020,14 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
       "list_my_projects",
       {
         title: "List my company projects",
-        description: "List projects owned by the authenticated company.",
+        description: "List projects owned by the authenticated company, with the managementNumber of each.",
         inputSchema: z.object({
+          managementNumbers: z
+            .array(z.string().trim().min(1).max(100))
+            .min(1)
+            .max(200)
+            .describe("Only projects with one of these management numbers.")
+            .optional(),
           status: z.enum(["DRAFT", "OPEN", "CLOSED"]).describe("Optional project status filter.").optional(),
         }),
         annotations: {
@@ -998,13 +1035,16 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
           openWorldHint: false,
         },
       },
-      async ({ status }) => {
+      async ({ status, managementNumbers }) => {
         const authResult = await requireCompanyToolAuth("company_project:read");
         if (!authResult.ok) return protectedToolError(authResult.message, authResult.status);
 
         try {
           const projects = await prisma.project.findMany({
-            where: { companyId: authResult.auth.companyId, ...(status ? { status } : {}) },
+            where: { companyId: authResult.auth.companyId,
+              ...(status ? { status } : {}),
+              ...(managementNumbers ? { managementNumber: { in: managementNumbers } } : {}),
+            },
             orderBy: { updatedAt: "desc" },
             include: { skills: { include: { skill: { select: { name: true } } } } },
           });
@@ -1557,7 +1597,7 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
       "create_project_draft",
       {
         title: "Create project draft",
-        description: "Create a DRAFT project for the authenticated company. MCP cannot publish projects.",
+        description: "Create a DRAFT project for the authenticated company. Publish it with set_project_status. A managementNumber already used by the company is rejected.",
         inputSchema: z.object(mcpProjectInputSchema),
         annotations: {
           readOnlyHint: false,
@@ -1596,7 +1636,7 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
             });
           });
 
-          const output = draftMutationOutput(project.id);
+          const output = projectMutationOutput(project.id, "DRAFT");
           await auditMcpTool({
             auth: authResult.auth,
             toolName: "create_project_draft",
@@ -1610,18 +1650,22 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
         } catch (error) {
           console.error("MCP create_project_draft failed", error);
           await auditMcpTool({ auth: authResult.auth, toolName: "create_project_draft", outcome: "error" });
+          if (isDuplicateManagementNumberError(error)) {
+            return protectedToolError(DUPLICATE_MANAGEMENT_NUMBER_MESSAGE, 409);
+          }
           return protectedToolError(error instanceof Error ? error.message : "Failed to create draft.", 500);
         }
       },
     );
 
     server.registerTool(
-      "update_project_draft",
+      "update_project",
       {
-        title: "Update project draft",
-        description: "Update a DRAFT project owned by the authenticated company. OPEN and CLOSED projects cannot be edited from MCP.",
+        title: "Update project",
+        description:
+          "Update a project owned by the authenticated company. The status does not change. Omit a field to keep it; pass null to clear an optional field. Editing an OPEN or CLOSED project needs the company_project:publish scope, because the change is visible to the public at once.",
         inputSchema: z.object({
-          projectId: z.string().trim().min(1).describe("Draft project ID owned by the authenticated company."),
+          projectId: z.string().trim().min(1).describe("Project ID owned by the authenticated company."),
           ...mcpProjectUpdateInputSchema,
         }),
         annotations: {
@@ -1640,17 +1684,17 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
           });
           if (!existing) return protectedToolError("Project not found.", 404);
           if (existing.status !== "DRAFT") {
-            return protectedToolError("Only DRAFT projects can be updated from MCP.", 403);
+            const publishAuth = await requireCompanyToolAuth("company_project:publish");
+            if (!publishAuth.ok) return protectedToolError(publishAuth.message, publishAuth.status);
           }
 
+          const changes = Object.entries(input).filter(
+            ([key, value]) => value !== undefined && key !== "projectId" && !PROJECT_LIST_KEYS.includes(key),
+          );
+          const clearedFields = Object.fromEntries(changes.filter(([, value]) => value === null));
           const mergedInput = {
             ...projectInputFromExisting(existing),
-            ...Object.fromEntries(
-              Object.entries(input).filter(
-                ([key, value]) =>
-                  value !== undefined && !["projectId", "features", "skillIds", "skillNames"].includes(key),
-              ),
-            ),
+            ...Object.fromEntries(changes.map(([key, value]) => [key, value ?? undefined])),
           };
           const parsed = projectInputSchema.safeParse(mergedInput);
           if (!parsed.success) {
@@ -1675,9 +1719,8 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
               where: { id: existing.id },
               data: {
                 ...parsed.data,
+                ...clearedFields,
                 contractType: parsed.data.contractType ?? DEFAULT_CONTRACT_TYPE,
-                status: "DRAFT",
-                publishedAt: null,
                 features: input.features ?? existing.features,
                 ...(shouldReplaceSkills
                   ? { skills: { create: resolvedSkills.skillIds.map((skillId) => ({ skillId })) } }
@@ -1686,10 +1729,10 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
             });
           });
 
-          const output = draftMutationOutput(existing.id);
+          const output = projectMutationOutput(existing.id, existing.status);
           await auditMcpTool({
             auth: authResult.auth,
-            toolName: "update_project_draft",
+            toolName: "update_project",
             outcome: "success",
             projectId: existing.id,
           });
@@ -1698,14 +1741,78 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
             structuredContent: output,
           };
         } catch (error) {
-          console.error("MCP update_project_draft failed", error);
+          console.error("MCP update_project failed", error);
           await auditMcpTool({
             auth: authResult.auth,
-            toolName: "update_project_draft",
+            toolName: "update_project",
             outcome: "error",
             projectId: input.projectId,
           });
-          return protectedToolError(error instanceof Error ? error.message : "Failed to update draft.", 500);
+          if (isDuplicateManagementNumberError(error)) {
+            return protectedToolError(DUPLICATE_MANAGEMENT_NUMBER_MESSAGE, 409);
+          }
+          return protectedToolError(error instanceof Error ? error.message : "Failed to update project.", 500);
+        }
+      },
+    );
+
+    server.registerTool(
+      "set_project_status",
+      {
+        title: "Set project status",
+        description:
+          "Publish, close, or reopen a project owned by the authenticated company. OPEN makes it visible to anyone and accepts applications; CLOSED (募集終了) takes it out of search and stops applications, and OPEN reopens it. A DRAFT cannot be closed. Setting the current status again changes nothing.",
+        inputSchema: z.object({
+          projectId: z.string().trim().min(1).describe("Project ID owned by the authenticated company."),
+          status: z.enum(["OPEN", "CLOSED"]).describe("The new status."),
+        }),
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+      },
+      async ({ projectId, status }) => {
+        const authResult = await requireCompanyToolAuth("company_project:publish");
+        if (!authResult.ok) return protectedToolError(authResult.message, authResult.status);
+
+        try {
+          const existing = await prisma.project.findFirst({
+            where: { id: projectId, companyId: authResult.auth.companyId },
+            select: { id: true, status: true, publishedAt: true },
+          });
+          if (!existing) return protectedToolError("Project not found.", 404);
+          // 募集終了の案件ページは URL で見られるので、未公開の下書きを募集終了にすると公開になってしまう
+          if (existing.status === "DRAFT" && status === "CLOSED") {
+            return protectedToolError("A DRAFT project cannot be closed. It is not published.", 400);
+          }
+
+          if (existing.status !== status) {
+            await prisma.project.update({
+              where: { id: existing.id },
+              data: {
+                status,
+                ...(status === "OPEN" ? { publishedAt: existing.publishedAt ?? new Date() } : {}),
+              },
+            });
+          }
+
+          const output = projectMutationOutput(existing.id, status);
+          await auditMcpTool({
+            auth: authResult.auth,
+            toolName: "set_project_status",
+            outcome: "success",
+            projectId: existing.id,
+          });
+          return {
+            content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
+            structuredContent: output,
+          };
+        } catch (error) {
+          console.error("MCP set_project_status failed", error);
+          await auditMcpTool({ auth: authResult.auth, toolName: "set_project_status", outcome: "error", projectId });
+          return protectedToolError("Failed to set the project status.", 500);
         }
       },
     );
