@@ -7,7 +7,7 @@ const mcpServers = [
     title: "企業向け MCP",
     url: "https://flowlink.flowtech.co.jp/api/mcp/company",
     icon: <Building2 className="h-5 w-5 text-emerald-600" />,
-    description: "案件検索、エンジニア検索、企業プロフィール管理、案件下書き管理に使う企業向けツールです。",
+    description: "案件検索、エンジニア検索、企業プロフィール管理、案件の下書き作成・編集・公開・募集終了に使う企業向けツールです。",
   },
   {
     key: "engineer",
