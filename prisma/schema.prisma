@@ -299,6 +299,8 @@ model Project {
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
+  managementNumber String? // 企業が自社の案件に付ける管理番号。公開ページには出さない
+
   title       String
   summary     String? // リード文
   jobCategory String // 募集職種
@@ -336,6 +338,7 @@ model Project {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([companyId, managementNumber])
   @@index([status, publishedAt])
 }
 

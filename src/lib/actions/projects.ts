@@ -3,11 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/actions/onboarding";
-import { parseCustomSkillNames, parseProjectForm } from "@/lib/project-input";
+import { isDuplicateManagementNumberError, parseCustomSkillNames, parseProjectForm } from "@/lib/project-input";
 import { prisma } from "@/lib/prisma";
 import { requireCompany } from "@/lib/session";
 
 const DEFAULT_CONTRACT_TYPE = "業務委託";
+const DUPLICATE_MANAGEMENT_NUMBER_MESSAGE = "この管理番号は自社の別の案件で使われています";
 
 export async function createProject(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const { company } = await requireCompany();
@@ -37,17 +38,23 @@ export async function createProject(_prev: ActionState, formData: FormData): Pro
   );
   const projectSkillIds = [...new Set([...skillIds, ...customSkillIds.map((skill) => skill.id)])];
 
-  const project = await prisma.project.create({
-    data: {
-      ...data,
-      contractType: data.contractType ?? DEFAULT_CONTRACT_TYPE,
-      companyId: company.id,
-      status: publish === "open" ? "OPEN" : "DRAFT",
-      publishedAt: publish === "open" ? new Date() : null,
-      features,
-      skills: { create: projectSkillIds.map((skillId) => ({ skillId })) },
-    },
-  });
+  let project;
+  try {
+    project = await prisma.project.create({
+      data: {
+        ...data,
+        contractType: data.contractType ?? DEFAULT_CONTRACT_TYPE,
+        companyId: company.id,
+        status: publish === "open" ? "OPEN" : "DRAFT",
+        publishedAt: publish === "open" ? new Date() : null,
+        features,
+        skills: { create: projectSkillIds.map((skillId) => ({ skillId })) },
+      },
+    });
+  } catch (error) {
+    if (isDuplicateManagementNumberError(error)) return { error: DUPLICATE_MANAGEMENT_NUMBER_MESSAGE };
+    throw error;
+  }
 
   revalidatePath("/company/projects");
   revalidatePath("/projects");
@@ -78,32 +85,38 @@ export async function updateProject(_prev: ActionState, formData: FormData): Pro
 
   const becomesOpen = publish === "open";
 
-  await prisma.$transaction(async (tx) => {
-    const customSkillIds = await Promise.all(
-      customSkills.names.map((name) =>
-        tx.skill.upsert({
-          where: { name },
-          update: {},
-          create: { name, category: "OTHER" },
-          select: { id: true },
-        }),
-      ),
-    );
-    const projectSkillIds = [...new Set([...skillIds, ...customSkillIds.map((skill) => skill.id)])];
+  try {
+    await prisma.$transaction(async (tx) => {
+      const customSkillIds = await Promise.all(
+        customSkills.names.map((name) =>
+          tx.skill.upsert({
+            where: { name },
+            update: {},
+            create: { name, category: "OTHER" },
+            select: { id: true },
+          }),
+        ),
+      );
+      const projectSkillIds = [...new Set([...skillIds, ...customSkillIds.map((skill) => skill.id)])];
 
-    await tx.projectSkill.deleteMany({ where: { projectId } });
-    await tx.project.update({
-      where: { id: projectId },
-      data: {
-        ...data,
-        contractType: data.contractType ?? DEFAULT_CONTRACT_TYPE,
-        status: becomesOpen ? "OPEN" : existing.status === "CLOSED" ? "CLOSED" : "DRAFT",
-        publishedAt: becomesOpen ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
-        features,
-        skills: { create: projectSkillIds.map((skillId) => ({ skillId })) },
-      },
+      await tx.projectSkill.deleteMany({ where: { projectId } });
+      await tx.project.update({
+        where: { id: projectId },
+        data: {
+          ...data,
+          managementNumber: data.managementNumber ?? null,
+          contractType: data.contractType ?? DEFAULT_CONTRACT_TYPE,
+          status: becomesOpen ? "OPEN" : existing.status === "CLOSED" ? "CLOSED" : "DRAFT",
+          publishedAt: becomesOpen ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
+          features,
+          skills: { create: projectSkillIds.map((skillId) => ({ skillId })) },
+        },
+      });
     });
-  });
+  } catch (error) {
+    if (isDuplicateManagementNumberError(error)) return { error: DUPLICATE_MANAGEMENT_NUMBER_MESSAGE };
+    throw error;
+  }
 
   revalidatePath("/company/projects");
   revalidatePath(`/projects/${projectId}`);

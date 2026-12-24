@@ -71,6 +71,7 @@ export async function POST(request: Request) {
     "public_project:read",
     "company_project:read",
     "company_project:write",
+    "company_project:publish",
   ]);
   if (!scopes) return oauthError("invalid_scope", "Unsupported scope.", 400);
 
