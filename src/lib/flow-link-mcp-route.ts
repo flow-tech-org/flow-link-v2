@@ -28,6 +28,7 @@ import {
   resolveProfileSkillIds,
 } from "@/lib/profile-input";
 import { prisma } from "@/lib/prisma";
+import { DELETABLE_PROJECT_STATUSES, canDeleteProject } from "@/lib/project-deletion";
 import { uniqueSkillNames } from "@/lib/skill-tags";
 
 const DEFAULT_CONTRACT_TYPE = "業務委託";
@@ -41,6 +42,7 @@ const PROTECTED_TOOL_SCOPES = {
   create_project_draft: "company_project:write",
   update_project: "company_project:write",
   set_project_status: "company_project:publish",
+  delete_project: "company_project:write",
   get_my_company_profile: "company_profile:read",
   register_my_company_profile: "company_profile:write",
   update_my_company_profile: "company_profile:write",
@@ -63,6 +65,7 @@ const TOOL_ENDPOINTS: Record<string, readonly McpEndpoint[]> = {
   create_project_draft: ["company"],
   update_project: ["company"],
   set_project_status: ["company"],
+  delete_project: ["company"],
   get_my_company_profile: ["company"],
   register_my_company_profile: ["company"],
   update_my_company_profile: ["company"],
@@ -75,7 +78,7 @@ const MCP_ENDPOINT_CONFIG = {
   company: {
     name: "flow-link-company",
     instructions:
-      "Use this server for authenticated FlowLink company workflows: project search, engineer search, company profile management, and company project management. create_project_draft creates a draft, update_project edits a project without changing its status, and set_project_status publishes, closes, or reopens it. A published project is visible to anyone, so publish only when the user asked for it.",
+      "Use this server for authenticated FlowLink company workflows: project search, engineer search, company profile management, and company project management. create_project_draft creates a draft, update_project edits a project without changing its status, and set_project_status publishes, closes, or reopens it. delete_project permanently deletes a DRAFT or CLOSED project. A published project is visible to anyone, so publish only when the user asked for it, and delete only when the user asked for it.",
   },
   engineer: {
     name: "flow-link-engineer",
@@ -1813,6 +1816,79 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
           console.error("MCP set_project_status failed", error);
           await auditMcpTool({ auth: authResult.auth, toolName: "set_project_status", outcome: "error", projectId });
           return protectedToolError("Failed to set the project status.", 500);
+        }
+      },
+    );
+
+    server.registerTool(
+      "delete_project",
+      {
+        title: "Delete project",
+        description:
+          "Permanently delete a DRAFT or CLOSED (募集終了) project owned by the authenticated company. Its applications are deleted with it; scouts and message threads stay but lose their link to the project. An OPEN project cannot be deleted: close it with set_project_status first. Deleting a CLOSED project needs the company_project:publish scope, because it was public. This cannot be undone, so delete only when the user asked for it.",
+        inputSchema: z.object({
+          projectId: z.string().trim().min(1).describe("Project ID owned by the authenticated company."),
+        }),
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+      },
+      async ({ projectId }) => {
+        const authResult = await requireCompanyToolAuth("company_project:write");
+        if (!authResult.ok) return protectedToolError(authResult.message, authResult.status);
+
+        try {
+          const existing = await prisma.project.findFirst({
+            where: { id: projectId, companyId: authResult.auth.companyId },
+            select: { id: true, status: true, _count: { select: { applications: true } } },
+          });
+          if (!existing) return protectedToolError("Project not found.", 404);
+          if (!canDeleteProject(existing.status)) {
+            return protectedToolError(
+              "An OPEN project cannot be deleted. Close it with set_project_status first.",
+              400,
+            );
+          }
+          if (existing.status !== "DRAFT") {
+            const publishAuth = await requireCompanyToolAuth("company_project:publish");
+            if (!publishAuth.ok) return protectedToolError(publishAuth.message, publishAuth.status);
+          }
+
+          // 確認から削除までの間に募集を再開していたら消さないよう、状態を条件にして消す
+          const { count } = await prisma.project.deleteMany({
+            where: {
+              id: existing.id,
+              companyId: authResult.auth.companyId,
+              status: { in: DELETABLE_PROJECT_STATUSES },
+            },
+          });
+          if (count === 0) {
+            return protectedToolError("The project changed and was not deleted. Check it with list_my_projects.", 409);
+          }
+
+          const output = {
+            projectId: existing.id,
+            deleted: true,
+            previousStatus: existing.status,
+            deletedApplications: existing._count.applications,
+          };
+          await auditMcpTool({
+            auth: authResult.auth,
+            toolName: "delete_project",
+            outcome: "success",
+            projectId: existing.id,
+          });
+          return {
+            content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
+            structuredContent: output,
+          };
+        } catch (error) {
+          console.error("MCP delete_project failed", error);
+          await auditMcpTool({ auth: authResult.auth, toolName: "delete_project", outcome: "error", projectId });
+          return protectedToolError("Failed to delete the project.", 500);
         }
       },
     );

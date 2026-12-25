@@ -18,6 +18,7 @@ describe("MCP endpoint tool grouping", () => {
       "create_project_draft",
       "update_project",
       "set_project_status",
+      "delete_project",
       "get_my_company_profile",
       "register_my_company_profile",
       "update_my_company_profile",
@@ -39,6 +40,8 @@ describe("MCP endpoint tool grouping", () => {
     assert.equal(getRequiredMcpToolScope("company", "create_project_draft"), "company_project:write");
     assert.equal(getRequiredMcpToolScope("company", "update_project"), "company_project:write");
     assert.equal(getRequiredMcpToolScope("company", "set_project_status"), "company_project:publish");
+    assert.equal(getRequiredMcpToolScope("company", "delete_project"), "company_project:write");
+    assert.equal(getRequiredMcpToolScope("engineer", "delete_project"), undefined);
     assert.equal(getRequiredMcpToolScope("company", "search_engineers"), "engineer_search:read");
     assert.equal(getRequiredMcpToolScope("engineer", "update_my_engineer_profile"), "engineer_profile:write");
     assert.equal(getRequiredMcpToolScope("engineer", "create_project_draft"), undefined);
