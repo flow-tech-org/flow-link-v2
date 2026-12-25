@@ -4,12 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCompany } from "@/lib/session";
 import { updateProjectStatus } from "@/lib/actions/projects";
 import { DeleteProjectButton } from "@/components/company/delete-project-button";
-import {
-  PROJECT_DELETION_ERROR_MESSAGES,
-  PROJECT_DELETION_RELATION_COUNTS,
-  getProjectDeletionBlocker,
-  parseProjectDeletionError,
-} from "@/lib/project-deletion";
+import { PROJECT_DELETION_ERROR_MESSAGES, canDeleteProject, parseProjectDeletionError } from "@/lib/project-deletion";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { buttonClasses } from "@/components/ui/button";
@@ -32,7 +27,7 @@ export default async function CompanyProjectsPage({
   const projects = await prisma.project.findMany({
     where: { companyId: company.id },
     orderBy: { createdAt: "desc" },
-    include: { _count: { select: PROJECT_DELETION_RELATION_COUNTS } },
+    include: { _count: { select: { applications: true } } },
   });
 
   return (
@@ -126,13 +121,9 @@ export default async function CompanyProjectsPage({
                     </button>
                   </form>
                 ) : null}
-                {p.status === "OPEN" ? null : getProjectDeletionBlocker(p) === null ? (
-                  <DeleteProjectButton projectId={p.id} title={p.title} />
-                ) : (
-                  <span className="text-xs text-slate-400">
-                    応募・スカウト・メッセージがあるため削除できません
-                  </span>
-                )}
+                {canDeleteProject(p.status) ? (
+                  <DeleteProjectButton projectId={p.id} title={p.title} applicationCount={p._count.applications} />
+                ) : null}
               </div>
             </div>
           ))

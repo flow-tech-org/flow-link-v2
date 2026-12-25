@@ -2,13 +2,22 @@
 
 import { deleteProject } from "@/lib/actions/projects";
 import { buttonClasses } from "@/components/ui/button";
+import { buildProjectDeletionConfirmMessage } from "@/lib/project-deletion";
 
-export function DeleteProjectButton({ projectId, title }: { projectId: string; title: string }) {
+export function DeleteProjectButton({
+  projectId,
+  title,
+  applicationCount,
+}: {
+  projectId: string;
+  title: string;
+  applicationCount: number;
+}) {
   return (
     <form
       action={deleteProject}
       onSubmit={(event) => {
-        if (!window.confirm(`案件「${title}」を削除します。削除すると元に戻せません。よろしいですか？`)) {
+        if (!window.confirm(buildProjectDeletionConfirmMessage(title, applicationCount))) {
           event.preventDefault();
         }
       }}
