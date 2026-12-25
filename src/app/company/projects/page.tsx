@@ -3,6 +3,13 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireCompany } from "@/lib/session";
 import { updateProjectStatus } from "@/lib/actions/projects";
+import { DeleteProjectDraftButton } from "@/components/company/delete-project-draft-button";
+import {
+  PROJECT_DELETION_ERROR_MESSAGES,
+  PROJECT_DELETION_RELATION_COUNTS,
+  getProjectDeletionBlocker,
+  parseProjectDeletionError,
+} from "@/lib/project-deletion";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { buttonClasses } from "@/components/ui/button";
@@ -13,13 +20,19 @@ export const metadata: Metadata = { title: "案件管理" };
 
 const statusTone = { DRAFT: "gray", OPEN: "green", CLOSED: "gray" } as const;
 
-export default async function CompanyProjectsPage() {
+export default async function CompanyProjectsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ deleted?: string; deleteError?: string }>;
+}) {
   const { company } = await requireCompany();
+  const params = await searchParams;
+  const deleteError = parseProjectDeletionError(params.deleteError);
 
   const projects = await prisma.project.findMany({
     where: { companyId: company.id },
     orderBy: { createdAt: "desc" },
-    include: { _count: { select: { applications: true } } },
+    include: { _count: { select: PROJECT_DELETION_RELATION_COUNTS } },
   });
 
   return (
@@ -33,6 +46,17 @@ export default async function CompanyProjectsPage() {
           新規案件を掲載
         </Link>
       </div>
+
+      {params.deleted === "1" ? (
+        <p role="status" className="mt-6 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+          下書きを削除しました。
+        </p>
+      ) : null}
+      {deleteError ? (
+        <p role="alert" className="mt-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {PROJECT_DELETION_ERROR_MESSAGES[deleteError]}
+        </p>
+      ) : null}
 
       <div className="mt-6 space-y-3">
         {projects.length === 0 ? (
@@ -101,7 +125,13 @@ export default async function CompanyProjectsPage() {
                       募集を再開
                     </button>
                   </form>
-                ) : null}
+                ) : getProjectDeletionBlocker(p) === null ? (
+                  <DeleteProjectDraftButton projectId={p.id} title={p.title} />
+                ) : (
+                  <span className="text-xs text-slate-400">
+                    応募・スカウト・メッセージがあるため削除できません
+                  </span>
+                )}
               </div>
             </div>
           ))

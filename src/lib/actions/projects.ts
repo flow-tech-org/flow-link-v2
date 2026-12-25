@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/actions/onboarding";
 import { isDuplicateManagementNumberError, parseCustomSkillNames, parseProjectForm } from "@/lib/project-input";
 import { prisma } from "@/lib/prisma";
+import { PROJECT_DELETION_RELATION_COUNTS, getProjectDeletionBlocker } from "@/lib/project-deletion";
 import { requireCompany } from "@/lib/session";
 
 const DEFAULT_CONTRACT_TYPE = "業務委託";
@@ -145,4 +146,36 @@ export async function updateProjectStatus(formData: FormData) {
   revalidatePath("/company/projects");
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
+}
+
+export async function deleteProjectDraft(formData: FormData) {
+  const { company } = await requireCompany();
+  const projectId = String(formData.get("projectId") ?? "");
+
+  const existing = await prisma.project.findFirst({
+    where: { id: projectId, companyId: company.id },
+    select: { id: true, status: true, _count: { select: PROJECT_DELETION_RELATION_COUNTS } },
+  });
+  if (!existing) redirect("/company/projects");
+
+  const blocker = getProjectDeletionBlocker(existing);
+  if (blocker) redirect(`/company/projects?deleteError=${blocker}`);
+
+  // 確認から削除までの間に公開や応募があっても消さないよう、条件をつけて消す
+  const { count } = await prisma.project.deleteMany({
+    where: {
+      id: existing.id,
+      companyId: company.id,
+      status: "DRAFT",
+      applications: { none: {} },
+      scouts: { none: {} },
+      conversations: { none: {} },
+    },
+  });
+  if (count === 0) {
+    redirect("/company/projects?deleteError=changed");
+  }
+
+  revalidatePath("/company/projects");
+  redirect("/company/projects?deleted=1");
 }
