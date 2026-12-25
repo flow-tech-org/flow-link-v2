@@ -99,7 +99,8 @@ export function ProjectForm({
   project?: ProjectWithSkills;
 }) {
   const [state, action, pending] = useActionState(project ? updateProject : createProject, {});
-  const initialPublish = project?.status === "DRAFT" ? "draft" : "open";
+  // 一度公開した案件は下書きに戻せないので、公開・下書きの選択は新規作成と下書きの編集のときだけ出す
+  const canChoosePublish = !project || project.status === "DRAFT";
   const selectedSkillIds = new Set(project?.skills.map((s) => s.skillId) ?? []);
   const selectedFeatures = new Set(project?.features ?? []);
 
@@ -114,19 +115,16 @@ export function ProjectForm({
       action={action}
       className="space-y-8"
       onSubmit={(event) => {
-        if (!project || !["OPEN", "DRAFT"].includes(project.status)) return;
+        if (!project || project.status !== "DRAFT") return;
 
         const formData = new FormData(event.currentTarget);
-        const nextPublish = formData.get("publish");
-        if (nextPublish !== "open" && nextPublish !== "draft") return;
-        if (nextPublish === initialPublish) return;
+        if (formData.get("publish") !== "open") return;
 
-        const message =
-          nextPublish === "open"
-            ? "この案件を公開します。公開するとエンジニアに表示されます。よろしいですか？"
-            : "この案件を下書きとして保存します。公開中の案件はエンジニアに表示されなくなります。よろしいですか？";
-
-        if (!window.confirm(message)) {
+        if (
+          !window.confirm(
+            "この案件を公開します。公開するとエンジニアに表示され、下書きには戻せなくなります。よろしいですか？",
+          )
+        ) {
           event.preventDefault();
         }
       }}
@@ -383,26 +381,36 @@ export function ProjectForm({
       </section>
 
       <section className="flex flex-wrap items-center gap-4 border-t border-slate-200 pt-6">
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="radio"
-            name="publish"
-            value="open"
-            defaultChecked={(project?.status ?? "OPEN") !== "DRAFT"}
-            className="h-4 w-4 border-slate-300 text-blue-600 focus:ring-blue-500"
-          />
-          公開する
-        </label>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="radio"
-            name="publish"
-            value="draft"
-            defaultChecked={project?.status === "DRAFT"}
-            className="h-4 w-4 border-slate-300 text-blue-600 focus:ring-blue-500"
-          />
-          下書きとして保存
-        </label>
+        {canChoosePublish ? (
+          <>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="radio"
+                name="publish"
+                value="open"
+                defaultChecked={!project}
+                className="h-4 w-4 border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              公開する
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="radio"
+                name="publish"
+                value="draft"
+                defaultChecked={Boolean(project)}
+                className="h-4 w-4 border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              下書きとして保存
+            </label>
+          </>
+        ) : (
+          <p className="text-sm text-slate-600">
+            {project?.status === "OPEN"
+              ? "公開中の案件です。更新した内容はすぐに案件ページへ反映されます。"
+              : "募集終了の案件です。募集の再開は案件管理画面から行えます。"}
+          </p>
+        )}
         <Button type="submit" size="lg" disabled={pending} className="ml-auto">
           {pending ? "保存中..." : project ? "案件を更新する" : "案件を作成する"}
         </Button>

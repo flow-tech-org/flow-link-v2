@@ -3,7 +3,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireCompany } from "@/lib/session";
 import { updateProjectStatus } from "@/lib/actions/projects";
-import { DeleteProjectDraftButton } from "@/components/company/delete-project-draft-button";
+import { DeleteProjectButton } from "@/components/company/delete-project-button";
 import {
   PROJECT_DELETION_ERROR_MESSAGES,
   PROJECT_DELETION_RELATION_COUNTS,
@@ -49,7 +49,7 @@ export default async function CompanyProjectsPage({
 
       {params.deleted === "1" ? (
         <p role="status" className="mt-6 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-          下書きを削除しました。
+          案件を削除しました。
         </p>
       ) : null}
       {deleteError ? (
@@ -125,8 +125,9 @@ export default async function CompanyProjectsPage({
                       募集を再開
                     </button>
                   </form>
-                ) : getProjectDeletionBlocker(p) === null ? (
-                  <DeleteProjectDraftButton projectId={p.id} title={p.title} />
+                ) : null}
+                {p.status === "OPEN" ? null : getProjectDeletionBlocker(p) === null ? (
+                  <DeleteProjectButton projectId={p.id} title={p.title} />
                 ) : (
                   <span className="text-xs text-slate-400">
                     応募・スカウト・メッセージがあるため削除できません

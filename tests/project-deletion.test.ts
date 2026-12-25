@@ -4,22 +4,24 @@ import { getProjectDeletionBlocker, parseProjectDeletionError } from "../src/lib
 
 const noRelations = { applications: 0, scouts: 0, conversations: 0 };
 
-describe("project draft deletion", () => {
-  it("allows deleting a draft with no applications, scouts, or messages", () => {
+describe("project deletion", () => {
+  it("allows deleting a draft or closed project with no applications, scouts, or messages", () => {
     assert.equal(getProjectDeletionBlocker({ status: "DRAFT", _count: noRelations }), null);
+    assert.equal(getProjectDeletionBlocker({ status: "CLOSED", _count: noRelations }), null);
   });
 
-  it("refuses published and closed projects", () => {
-    assert.equal(getProjectDeletionBlocker({ status: "OPEN", _count: noRelations }), "not_draft");
-    assert.equal(getProjectDeletionBlocker({ status: "CLOSED", _count: noRelations }), "not_draft");
+  it("refuses a published project", () => {
+    assert.equal(getProjectDeletionBlocker({ status: "OPEN", _count: noRelations }), "not_deletable_status");
   });
 
-  it("refuses a draft that still has applications, scouts, or messages", () => {
-    for (const key of ["applications", "scouts", "conversations"] as const) {
-      assert.equal(
-        getProjectDeletionBlocker({ status: "DRAFT", _count: { ...noRelations, [key]: 1 } }),
-        "has_relations",
-      );
+  it("refuses a project that still has applications, scouts, or messages", () => {
+    for (const status of ["DRAFT", "CLOSED"] as const) {
+      for (const key of ["applications", "scouts", "conversations"] as const) {
+        assert.equal(
+          getProjectDeletionBlocker({ status, _count: { ...noRelations, [key]: 1 } }),
+          "has_relations",
+        );
+      }
     }
   });
 

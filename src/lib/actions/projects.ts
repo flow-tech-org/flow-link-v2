@@ -5,7 +5,11 @@ import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/actions/onboarding";
 import { isDuplicateManagementNumberError, parseCustomSkillNames, parseProjectForm } from "@/lib/project-input";
 import { prisma } from "@/lib/prisma";
-import { PROJECT_DELETION_RELATION_COUNTS, getProjectDeletionBlocker } from "@/lib/project-deletion";
+import {
+  DELETABLE_PROJECT_STATUSES,
+  PROJECT_DELETION_RELATION_COUNTS,
+  getProjectDeletionBlocker,
+} from "@/lib/project-deletion";
 import { requireCompany } from "@/lib/session";
 
 const DEFAULT_CONTRACT_TYPE = "業務委託";
@@ -84,7 +88,9 @@ export async function updateProject(_prev: ActionState, formData: FormData): Pro
   const { publish, ...data } = parsed.data;
   delete data.customSkills;
 
-  const becomesOpen = publish === "open";
+  // 一度公開した案件（公開中・募集終了）は下書きに戻さない。状態は変えずに内容だけ更新する
+  const isDraft = existing.status === "DRAFT";
+  const nextStatus = isDraft ? (publish === "open" ? "OPEN" : "DRAFT") : existing.status;
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -107,8 +113,8 @@ export async function updateProject(_prev: ActionState, formData: FormData): Pro
           ...data,
           managementNumber: data.managementNumber ?? null,
           contractType: data.contractType ?? DEFAULT_CONTRACT_TYPE,
-          status: becomesOpen ? "OPEN" : existing.status === "CLOSED" ? "CLOSED" : "DRAFT",
-          publishedAt: becomesOpen ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
+          status: nextStatus,
+          publishedAt: nextStatus === "OPEN" ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
           features,
           skills: { create: projectSkillIds.map((skillId) => ({ skillId })) },
         },
@@ -121,6 +127,7 @@ export async function updateProject(_prev: ActionState, formData: FormData): Pro
 
   revalidatePath("/company/projects");
   revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/projects");
   redirect("/company/projects");
 }
 
@@ -148,7 +155,7 @@ export async function updateProjectStatus(formData: FormData) {
   revalidatePath("/projects");
 }
 
-export async function deleteProjectDraft(formData: FormData) {
+export async function deleteProject(formData: FormData) {
   const { company } = await requireCompany();
   const projectId = String(formData.get("projectId") ?? "");
 
@@ -166,7 +173,7 @@ export async function deleteProjectDraft(formData: FormData) {
     where: {
       id: existing.id,
       companyId: company.id,
-      status: "DRAFT",
+      status: { in: DELETABLE_PROJECT_STATUSES },
       applications: { none: {} },
       scouts: { none: {} },
       conversations: { none: {} },
@@ -177,5 +184,7 @@ export async function deleteProjectDraft(formData: FormData) {
   }
 
   revalidatePath("/company/projects");
+  revalidatePath(`/projects/${existing.id}`);
+  revalidatePath("/projects");
   redirect("/company/projects?deleted=1");
 }

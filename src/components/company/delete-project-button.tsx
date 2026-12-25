@@ -1,14 +1,14 @@
 "use client";
 
-import { deleteProjectDraft } from "@/lib/actions/projects";
+import { deleteProject } from "@/lib/actions/projects";
 import { buttonClasses } from "@/components/ui/button";
 
-export function DeleteProjectDraftButton({ projectId, title }: { projectId: string; title: string }) {
+export function DeleteProjectButton({ projectId, title }: { projectId: string; title: string }) {
   return (
     <form
-      action={deleteProjectDraft}
+      action={deleteProject}
       onSubmit={(event) => {
-        if (!window.confirm(`下書き「${title}」を削除します。削除すると元に戻せません。よろしいですか？`)) {
+        if (!window.confirm(`案件「${title}」を削除します。削除すると元に戻せません。よろしいですか？`)) {
           event.preventDefault();
         }
       }}
