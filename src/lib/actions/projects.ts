@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/actions/onboarding";
 import { isDuplicateManagementNumberError, parseCustomSkillNames, parseProjectForm } from "@/lib/project-input";
 import { prisma } from "@/lib/prisma";
+import { DELETABLE_PROJECT_STATUSES, canDeleteProject } from "@/lib/project-deletion";
 import { requireCompany } from "@/lib/session";
 
 const DEFAULT_CONTRACT_TYPE = "業務委託";
@@ -83,7 +84,9 @@ export async function updateProject(_prev: ActionState, formData: FormData): Pro
   const { publish, ...data } = parsed.data;
   delete data.customSkills;
 
-  const becomesOpen = publish === "open";
+  // 一度公開した案件（公開中・募集終了）は下書きに戻さない。状態は変えずに内容だけ更新する
+  const isDraft = existing.status === "DRAFT";
+  const nextStatus = isDraft ? (publish === "open" ? "OPEN" : "DRAFT") : existing.status;
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -106,8 +109,8 @@ export async function updateProject(_prev: ActionState, formData: FormData): Pro
           ...data,
           managementNumber: data.managementNumber ?? null,
           contractType: data.contractType ?? DEFAULT_CONTRACT_TYPE,
-          status: becomesOpen ? "OPEN" : existing.status === "CLOSED" ? "CLOSED" : "DRAFT",
-          publishedAt: becomesOpen ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
+          status: nextStatus,
+          publishedAt: nextStatus === "OPEN" ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
           features,
           skills: { create: projectSkillIds.map((skillId) => ({ skillId })) },
         },
@@ -120,6 +123,7 @@ export async function updateProject(_prev: ActionState, formData: FormData): Pro
 
   revalidatePath("/company/projects");
   revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/projects");
   redirect("/company/projects");
 }
 
@@ -145,4 +149,34 @@ export async function updateProjectStatus(formData: FormData) {
   revalidatePath("/company/projects");
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
+}
+
+export async function deleteProject(formData: FormData) {
+  const { company } = await requireCompany();
+  const projectId = String(formData.get("projectId") ?? "");
+
+  const existing = await prisma.project.findFirst({
+    where: { id: projectId, companyId: company.id },
+    select: { id: true, status: true },
+  });
+  if (!existing) redirect("/company/projects");
+
+  if (!canDeleteProject(existing.status)) redirect("/company/projects?deleteError=not_deletable_status");
+
+  // 確認から削除までの間に募集を再開していたら消さないよう、状態を条件にして消す
+  const { count } = await prisma.project.deleteMany({
+    where: {
+      id: existing.id,
+      companyId: company.id,
+      status: { in: DELETABLE_PROJECT_STATUSES },
+    },
+  });
+  if (count === 0) {
+    redirect("/company/projects?deleteError=changed");
+  }
+
+  revalidatePath("/company/projects");
+  revalidatePath(`/projects/${existing.id}`);
+  revalidatePath("/projects");
+  redirect("/company/projects?deleted=1");
 }
