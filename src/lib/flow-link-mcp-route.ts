@@ -442,6 +442,7 @@ function myProjectOutput(project: {
   rateMin: number | null;
   rateMax: number | null;
   skills: { skill: { name: string } }[];
+  _count: { applications: number };
 }) {
   return {
     projectId: project.id,
@@ -456,6 +457,7 @@ function myProjectOutput(project: {
     rateMin: project.rateMin,
     rateMax: project.rateMax,
     skills: project.skills.map(({ skill }) => skill.name),
+    applicationCount: project._count.applications,
     editUrl: projectEditUrl(project.id),
     publicUrl: project.status === "OPEN" ? projectUrl(project.id) : null,
   };
@@ -1023,7 +1025,7 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
       "list_my_projects",
       {
         title: "List my company projects",
-        description: "List projects owned by the authenticated company, with the managementNumber of each.",
+        description: "List projects owned by the authenticated company, with the managementNumber and applicationCount (応募の件数, in any application status) of each.",
         inputSchema: z.object({
           managementNumbers: z
             .array(z.string().trim().min(1).max(100))
@@ -1049,7 +1051,10 @@ function createEndpointMcpHandler(endpoint: McpEndpoint) {
               ...(managementNumbers ? { managementNumber: { in: managementNumbers } } : {}),
             },
             orderBy: { updatedAt: "desc" },
-            include: { skills: { include: { skill: { select: { name: true } } } } },
+            include: {
+              skills: { include: { skill: { select: { name: true } } } },
+              _count: { select: { applications: true } },
+            },
           });
           const output = { projects: projects.map(myProjectOutput) };
           await auditMcpTool({ auth: authResult.auth, toolName: "list_my_projects", outcome: "success" });
